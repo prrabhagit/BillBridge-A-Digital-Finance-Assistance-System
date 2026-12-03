@@ -144,3 +144,34 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         String token = bearer(login(email, PASSWORD));
 
         mvc.perform(patch("/api/v1/users/me").header("Authorization", token).contentType(MediaType.APPLICATION_JSON)
+                       .content("{\"displayName\":\"Kind Donor\",\"anonymousByDefault\":true,\"regionId\":\"" + regionId("NP", "Gandaki") + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.displayName").value("Kind Donor"))
+                .andExpect(jsonPath("$.anonymousByDefault").value(true))
+                .andExpect(jsonPath("$.region.name").value("Gandaki"));
+
+        // A donor has no applicant settings.
+        mvc.perform(patch("/api/v1/users/me").header("Authorization", token).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"shareStoryConsent\":true}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("NOT_AN_APPLICANT"));
+    }
+
+    // ---------- national ID verification ----------
+
+    @Test
+    void identityVerificationHappyPath() throws Exception {
+        String email = email();
+        register(email, "NP", null, "APPLICANT");
+        String token = bearer(login(email, PASSWORD));
+        String idNumber = "27-01-" + (10000 + (int) (Math.random() * 89999));
+
+        JsonNode submitted = submitIdentity(token, idNumber, png()).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.idNumberLast4").exists())
+                .andReturn().getResponse().getContentAsString().transform(this::parse);
+        assertThat(submitted.toString()).doesNotContain(idNumber.replace("-", ""));
+
+        mvc.perform(get("/api/v1/users/me").header("Authorization", token))
+                .andExpect(jsonPath("$.identityStatus").value("PENDING"));
+
+   
