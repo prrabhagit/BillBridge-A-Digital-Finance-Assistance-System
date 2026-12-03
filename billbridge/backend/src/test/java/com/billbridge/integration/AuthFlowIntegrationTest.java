@@ -174,4 +174,44 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         mvc.perform(get("/api/v1/users/me").header("Authorization", token))
                 .andExpect(jsonPath("$.identityStatus").value("PENDING"));
 
-   
+     mvc.perform(get("/api/v1/admin/identity-verifications/" + id + "/document").header("Authorization", admin))
+                .andExpect(status().isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")));
+        mvc.perform(post("/api/v1/admin/identity-verifications/" + id + "/approve").header("Authorization", admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
+
+        mvc.perform(get("/api/v1/users/me").header("Authorization", token))
+                .andExpect(jsonPath("$.identityStatus").value("VERIFIED"));
+        // Already reviewed: cannot be approved twice.
+        mvc.perform(post("/api/v1/admin/identity-verifications/" + id + "/approve").header("Authorization", admin))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void sameIdCannotBeLinkedToTwoAccounts() throws Exception {
+        String idNumber = "CIT/" + (100000 + (int) (Math.random() * 899999));
+        String admin = bearer(login(ADMIN_EMAIL, ADMIN_PASSWORD));
+
+        String emailA = email();
+        register(emailA, "NP", null, "APPLICANT");
+        String tokenA = bearer(login(emailA, PASSWORD));
+        String idA = submitIdentity(tokenA, idNumber, png()).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString().transform(this::parse).get("id").asText();
+        mvc.perform(post("/api/v1/admin/identity-verifications/" + idA + "/approve").header("Authorization", admin))
+                .andExpect(status().isOk());
+
+        String emailB = email();
+        register(emailB, "NP", null, "APPLICANT");
+        submitIdentity(bearer(login(emailB, PASSWORD)), idNumber.toLowerCase(), png())
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ID_ALREADY_LINKED"));
+    }
+
+    @Test
+    void identityDocumentMustBeARealImageOrPdf() throws Exception {
+        String email = email();
+        register(email, "NP", null, "APPLICANT");
+        byte[] notAnImage = "<script>alert(1)</script>".getBytes(StandardCharsets.UTF_8);
+        // Claims to be a PNG via Content-Type and filename, but the bytes say otherwise.
+        submitIdentity(bearer(login(email, PASSWORD)), "9988776655", notAnImage)
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("UNSUPPORTED_DOCUMENT"));
+    }
