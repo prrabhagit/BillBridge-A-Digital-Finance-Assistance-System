@@ -31,3 +31,116 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+
+
+    @Test
+    void duplicateEmailIsRejectedCaseInsensitively() throws Exception {
+        String email = email();
+        register(email, "NP", null, "DONOR");
+        registerRaw(email.toUpperCase(), "NP", null, "DONOR").andExpect(status().isConflict());
+    }
+
+    @Test
+    void userCanChooseARegionOfTheirOwnCountryOnly() throws Exception {
+        String nepalRegion = regionId("NP", "Bagmati");
+        JsonNode user = register(email(), "NP", nepalRegion, "DONOR");
+        assertThat(user.get("region").get("name").asText()).isEqualTo("Bagmati");
+
+        registerRaw(email(), "IN", nepalRegion, "DONOR").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("REGION_COUNTRY_MISMATCH"));
+    }
+
+    @Test
+    void countriesAndRegionsArePublic() throws Exception {
+        mvc.perform(get("/api/v1/regions").param("country", "NP")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(7));
+        mvc.perform(get("/api/v1/countries")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.code=='NP')].currency").value("NPR"));
+    }
+
+    // ---------- login / tokens ----------
+
+    @Test
+    void loginReturnsTokensAndMeWorks() throws Exception {
+        String email = email();
+        register(email, "NP", null, "APPLICANT");
+        JsonNode auth = login(email, PASSWORD);
+
+        mvc.perform(get("/api/v1/users/me").header("Authorization", bearer(auth)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value(email))
+                .andExpect(jsonPath("$.currencyCode").value("NPR"))
+                .andExpect(jsonPath("$.passwordHash").doesNotExist());
+    }
+
+    @Test
+    void protectedEndpointsRequireAValidToken() throws Exception {
+        mvc.perform(get("/api/v1/users/me")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer not.a.jwt")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void adminEndpointsAreForbiddenToOrdinaryUsers() throws Exception {
+        String email = email();
+        register(email, "NP", null, "DONOR");
+        mvc.perform(get("/api/v1/admin/identity-verifications").header("Authorization", bearer(login(email, PASSWORD))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void wrongPasswordIsRejectedAndAccountLocksAfterRepeatedFailures() throws Exception {
+        String email = email();
+        register(email, "NP", null, "DONOR");
+        for (int i = 0; i < 5; i++) {
+            loginRaw(email, "wrong-password-" + i).andExpect(status().isUnauthorized());
+        }
+        // Locked: even the correct password is refused, with the same generic error.
+        loginRaw(email, PASSWORD).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+    }
+
+    @Test
+    void refreshTokensRotateAndReuseRevokesTheWholeSession() throws Exception {
+        String email = email();
+        register(email, "NP", null, "DONOR");
+        JsonNode first = login(email, PASSWORD);
+        String rt1 = first.get("refreshToken").asText();
+
+        JsonNode second = refresh(rt1).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()
+                .transform(this::parse);
+        String rt2 = second.get("refreshToken").asText();
+        assertThat(rt2).isNotEqualTo(rt1);
+
+        // Replaying the old token is treated as theft...
+        refresh(rt1).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("REFRESH_TOKEN_REUSED"));
+        // ...and the legitimate newer token in the same family is revoked too.
+        refresh(rt2).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void logoutRevokesTheSession() throws Exception {
+        String email = email();
+        register(email, "NP", null, "DONOR");
+        String rt = login(email, PASSWORD).get("refreshToken").asText();
+        mvc.perform(post("/api/v1/auth/logout").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("refreshToken", rt)))).andExpect(status().isNoContent());
+        refresh(rt).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void validationErrorsAreReportedPerField() throws Exception {
+        mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"nope\",\"password\":\"short\",\"displayName\":\"\",\"countryCode\":\"N\",\"roles\":[]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.errors.email").exists())
+                .andExpect(jsonPath("$.errors.password").exists());
+    }
+
+    @Test
+    void profileUpdateAppliesPreferencesAndKeepsRegionInsideTheUsersCountry() throws Exception {
+        String email = email();
+        register(email, "NP", null, "DONOR");
+        String token = bearer(login(email, PASSWORD));
+
+        mvc.perform(patch("/api/v1/users/me").header("Authorization", token).contentType(MediaType.APPLICATION_JSON)
