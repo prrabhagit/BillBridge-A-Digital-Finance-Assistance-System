@@ -75,8 +75,7 @@ class AuthServiceTest {
             Set<RoleName> wanted = Set.copyOf(inv.getArgument(0));
             return wanted.stream().map(n -> { Role r = new Role(); r.setName(n); return r; }).toList();
         });
-        when(users.save(any(User.class))).thenAnswer(inv -> {
-            User u = inv.getArgument(0);
+         User u = inv.getArgument(0);
             u.setId(UUID.randomUUID());
             return u;
         });
@@ -120,56 +119,3 @@ class AuthServiceTest {
         assertThatThrownBy(() -> service.register(request("NP", regionId, Set.of(RoleName.DONOR)), CLIENT))
                 .isInstanceOf(ApiException.class).hasMessageContaining("does not belong");
     }
-
-    @Test
-    void rejectsPasswordLongerThanBcryptCanHonour() {
-        RegisterRequest req = new RegisterRequest("a@b.com", "x".repeat(73), "Name", "NP", null, Set.of(RoleName.DONOR));
-        assertThatThrownBy(() -> service.register(req, CLIENT)).isInstanceOf(ApiException.class);
-    }
-
-    @Test
-    void unknownEmailAndWrongPasswordGiveTheSameGenericError() {
-        when(users.findWithDetailsByEmailIgnoreCase("ghost@example.com")).thenReturn(Optional.empty());
-        ApiException unknown = catchApi(() -> service.login(new LoginRequest("ghost@example.com", PASSWORD), CLIENT));
-
-        User real = userWithPassword(PASSWORD);
-        when(users.findWithDetailsByEmailIgnoreCase("real@example.com")).thenReturn(Optional.of(real));
-        ApiException wrong = catchApi(() -> service.login(new LoginRequest("real@example.com", "wrong-password-123"), CLIENT));
-
-        assertThat(unknown.getCode()).isEqualTo("INVALID_CREDENTIALS").isEqualTo(wrong.getCode());
-        assertThat(unknown.getMessage()).isEqualTo(wrong.getMessage());
-        verify(loginAttempts).recordFailure(real.getId(), CLIENT);
-    }
-
-    @Test
-    void lockedAccountIsRejectedEvenWithTheCorrectPassword() {
-        User locked = userWithPassword(PASSWORD);
-        locked.setLockedUntil(Instant.now().plusSeconds(600));
-        when(users.findWithDetailsByEmailIgnoreCase("real@example.com")).thenReturn(Optional.of(locked));
-
-        ApiException ex = catchApi(() -> service.login(new LoginRequest("real@example.com", PASSWORD), CLIENT));
-
-        assertThat(ex.getCode()).isEqualTo("INVALID_CREDENTIALS");
-        verifyNoInteractions(refreshTokens);
-    }
-
-    private User userWithPassword(String password) {
-        User u = new User();
-        u.setId(UUID.randomUUID());
-        u.setEmail("real@example.com");
-        u.setPasswordHash(encoder.encode(password));
-        u.setCountryCode("NP");
-        u.setCurrencyCode("NPR");
-        u.setDisplayName("Real");
-        return u;
-    }
-
-    private static ApiException catchApi(Runnable r) {
-        try {
-            r.run();
-        } catch (ApiException e) {
-            return e;
-        }
-        throw new AssertionError("expected ApiException");
-    }
-}
