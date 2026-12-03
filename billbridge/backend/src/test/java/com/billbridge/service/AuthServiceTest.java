@@ -130,4 +130,14 @@ class AuthServiceTest {
 
     @Test
     void unknownEmailAndWrongPasswordGiveTheSameGenericError() {
-        
+        when(users.findWithDetailsByEmailIgnoreCase("ghost@example.com")).thenReturn(Optional.empty());
+        ApiException unknown = catchApi(() -> service.login(new LoginRequest("ghost@example.com", PASSWORD), CLIENT));
+
+        User real = userWithPassword(PASSWORD);
+        when(users.findWithDetailsByEmailIgnoreCase("real@example.com")).thenReturn(Optional.of(real));
+        ApiException wrong = catchApi(() -> service.login(new LoginRequest("real@example.com", "wrong-password-123"), CLIENT));
+
+        assertThat(unknown.getCode()).isEqualTo("INVALID_CREDENTIALS").isEqualTo(wrong.getCode());
+        assertThat(unknown.getMessage()).isEqualTo(wrong.getMessage());
+        verify(loginAttempts).recordFailure(real.getId(), CLIENT);
+    }
