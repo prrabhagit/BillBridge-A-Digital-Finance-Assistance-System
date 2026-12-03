@@ -215,3 +215,52 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         submitIdentity(bearer(login(email, PASSWORD)), "9988776655", notAnImage)
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("UNSUPPORTED_DOCUMENT"));
     }
+
+    @Test
+    void rejectionRecordsReasonAndLetsTheUserResubmit() throws Exception {
+        String email = email();
+        register(email, "NP", null, "APPLICANT");
+        String token = bearer(login(email, PASSWORD));
+        String admin = bearer(login(ADMIN_EMAIL, ADMIN_PASSWORD));
+        String id = submitIdentity(token, "5544332211", png()).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString().transform(this::parse).get("id").asText();
+
+        mvc.perform(post("/api/v1/admin/identity-verifications/" + id + "/reject").header("Authorization", admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Photo is blurry\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REJECTED"));
+        mvc.perform(get("/api/v1/identity-verifications/mine").header("Authorization", token))
+                .andExpect(jsonPath("$.rejectionReason").value("Photo is blurry"));
+        submitIdentity(token, "5544332211", png()).andExpect(status().isCreated());
+    }
+
+    // ---------- helpers ----------
+
+    private static String email() {
+        return "user-" + UUID.randomUUID() + "@example.com";
+    }
+
+    private static byte[] png() {
+        byte[] b = new byte[64];
+        Arrays.fill(b, (byte) 1);
+        b[0] = (byte) 0x89; b[1] = 'P'; b[2] = 'N'; b[3] = 'G';
+        return b;
+    }
+
+    private static String bearer(JsonNode auth) {
+        return "Bearer " + auth.get("accessToken").asText();
+    }
+
+    private JsonNode parse(String body) {
+        try {
+            return json.readTree(body);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private ResultActions registerRaw(String email, String country, String regionId, String role) throws Exception {
+        String regionJson = regionId == null ? "" : ",\"regionId\":\"" + regionId + "\"";
+        return mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\",\"displayName\":\"Test User\","
+                        + "\"countryCode\":\"" + country + "\",\"roles\":[\"" + role + "\"]" + regionJson + "}"));
+    }
