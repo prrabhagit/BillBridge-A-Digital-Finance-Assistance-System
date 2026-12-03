@@ -141,3 +141,25 @@ class AuthServiceTest {
         assertThat(unknown.getMessage()).isEqualTo(wrong.getMessage());
         verify(loginAttempts).recordFailure(real.getId(), CLIENT);
     }
+    @Test
+    void lockedAccountIsRejectedEvenWithTheCorrectPassword() {
+        User locked = userWithPassword(PASSWORD);
+        locked.setLockedUntil(Instant.now().plusSeconds(600));
+        when(users.findWithDetailsByEmailIgnoreCase("real@example.com")).thenReturn(Optional.of(locked));
+
+        ApiException ex = catchApi(() -> service.login(new LoginRequest("real@example.com", PASSWORD), CLIENT));
+
+        assertThat(ex.getCode()).isEqualTo("INVALID_CREDENTIALS");
+        verifyNoInteractions(refreshTokens);
+    }
+
+    private User userWithPassword(String password) {
+        User u = new User();
+        u.setId(UUID.randomUUID());
+        u.setEmail("real@example.com");
+        u.setPasswordHash(encoder.encode(password));
+        u.setCountryCode("NP");
+        u.setCurrencyCode("NPR");
+        u.setDisplayName("Real");
+        return u;
+    }
