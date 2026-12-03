@@ -119,3 +119,15 @@ class AuthServiceTest {
         assertThatThrownBy(() -> service.register(request("NP", regionId, Set.of(RoleName.DONOR)), CLIENT))
                 .isInstanceOf(ApiException.class).hasMessageContaining("does not belong");
     }
+
+    
+
+    @Test
+    void rejectsPasswordLongerThanBcryptCanHonour() {
+        RegisterRequest req = new RegisterRequest("a@b.com", "x".repeat(73), "Name", "NP", null, Set.of(RoleName.DONOR));
+        assertThatThrownBy(() -> service.register(req, CLIENT)).isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void unknownEmailAndWrongPasswordGiveTheSameGenericError() {
+        
