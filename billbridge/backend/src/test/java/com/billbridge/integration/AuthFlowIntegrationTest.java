@@ -264,3 +264,40 @@ import org.testcontainers.junit.jupiter.Testcontainers;
                 .content("{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\",\"displayName\":\"Test User\","
                         + "\"countryCode\":\"" + country + "\",\"roles\":[\"" + role + "\"]" + regionJson + "}"));
     }
+    
+    private JsonNode register(String email, String country, String regionId, String role) throws Exception {
+        return parse(registerRaw(email, country, regionId, role).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString());
+    }
+
+    private ResultActions loginRaw(String email, String password) throws Exception {
+        return mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("email", email, "password", password))));
+    }
+
+    private JsonNode login(String email, String password) throws Exception {
+        return parse(loginRaw(email, password).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    }
+
+    private ResultActions refresh(String refreshToken) throws Exception {
+        return mvc.perform(post("/api/v1/auth/refresh").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("refreshToken", refreshToken))));
+    }
+
+    private String regionId(String country, String name) throws Exception {
+        JsonNode regions = parse(mvc.perform(get("/api/v1/regions").param("country", country))
+                .andReturn().getResponse().getContentAsString());
+        for (JsonNode r : regions) {
+            if (r.get("name").asText().equals(name)) return r.get("id").asText();
+        }
+        throw new AssertionError("region not found: " + name);
+    }
+
+    private ResultActions submitIdentity(String bearerToken, String idNumber, byte[] document) throws Exception {
+        String data = json.writeValueAsString(Map.of("idType", "NATIONAL_ID", "idNumber", idNumber, "fullNameOnId", "Test User"));
+        return mvc.perform(multipart("/api/v1/identity-verifications")
+                .file(new MockMultipartFile("data", "", MediaType.APPLICATION_JSON_VALUE, data.getBytes(StandardCharsets.UTF_8)))
+                .file(new MockMultipartFile("document", "id.png", MediaType.IMAGE_PNG_VALUE, document))
+                .header("Authorization", bearerToken));
+    }
+}
