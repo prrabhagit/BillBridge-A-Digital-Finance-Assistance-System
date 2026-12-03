@@ -12,8 +12,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.UUID;
@@ -24,14 +22,45 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+@SpringBootTest
+@AutoConfigureMockMvc
+@Testcontainers
+class AuthAndIdentityIntegrationTest {
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    static final String PASSWORD = "Str0ng-Passw0rd!";
+    static final String ADMIN_EMAIL = "admin@billbridge.test";   // must match your seeded admin
+    static final String ADMIN_PASSWORD = "change-me-admin-pw";   // must match your seeded admin
+
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+
+    // ---------- registration ----------
+
+    @Test
+    void registrationDerivesCurrencyFromCountry() throws Exception {
+        JsonNode np = register(email(), "NP", null, "DONOR");
+        assertThat(np.get("currencyCode").asText()).isEqualTo("NPR");
+        assertThat(np.get("roles")).extracting(JsonNode::asText).containsExactly("DONOR");
+
+        assertThat(register(email(), "DE", null, "DONOR").get("currencyCode").asText()).isEqualTo("EUR");
+        assertThat(register(email(), "US", null, "APPLICANT").get("currencyCode").asText()).isEqualTo("USD");
+    }
+
+    @Test
+    void registrationCannotGrantAdmin() throws Exception {
+        registerRaw(email(), "NP", null, "ADMIN").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ROLE_NOT_ALLOWED"));
+    }
 
     @Test
     void duplicateEmailIsRejectedCaseInsensitively() throws Exception {
@@ -144,7 +173,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         String token = bearer(login(email, PASSWORD));
 
         mvc.perform(patch("/api/v1/users/me").header("Authorization", token).contentType(MediaType.APPLICATION_JSON)
-                       .content("{\"displayName\":\"Kind Donor\",\"anonymousByDefault\":true,\"regionId\":\"" + regionId("NP", "Gandaki") + "\"}"))
+                        .content("{\"displayName\":\"Kind Donor\",\"anonymousByDefault\":true,\"regionId\":\""
+                                + regionId("NP", "Gandaki") + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.displayName").value("Kind Donor"))
                 .andExpect(jsonPath("$.anonymousByDefault").value(true))
@@ -163,6 +193,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         String email = email();
         register(email, "NP", null, "APPLICANT");
         String token = bearer(login(email, PASSWORD));
+        String admin = bearer(login(ADMIN_EMAIL, ADMIN_PASSWORD));
         String idNumber = "27-01-" + (10000 + (int) (Math.random() * 89999));
 
         JsonNode submitted = submitIdentity(token, idNumber, png()).andExpect(status().isCreated())
@@ -170,12 +201,17 @@ import org.testcontainers.junit.jupiter.Testcontainers;
                 .andExpect(jsonPath("$.idNumberLast4").exists())
                 .andReturn().getResponse().getContentAsString().transform(this::parse);
         assertThat(submitted.toString()).doesNotContain(idNumber.replace("-", ""));
+        String id = submitted.get("id").asText();
 
         mvc.perform(get("/api/v1/users/me").header("Authorization", token))
                 .andExpect(jsonPath("$.identityStatus").value("PENDING"));
 
-     mvc.perform(get("/api/v1/admin/identity-verifications/" + id + "/document").header("Authorization", admin))
-                .andExpect(status().isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+        mvc.perform(get("/api/v1/admin/identity-verifications").header("Authorization", admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[?(@.id=='" + id + "')]").exists());
+
+        mvc.perform(get("/api/v1/admin/identity-verifications/" + id + "/document").header("Authorization", admin))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
                         .header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")));
         mvc.perform(post("/api/v1/admin/identity-verifications/" + id + "/approve").header("Authorization", admin))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
@@ -264,7 +300,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
                 .content("{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\",\"displayName\":\"Test User\","
                         + "\"countryCode\":\"" + country + "\",\"roles\":[\"" + role + "\"]" + regionJson + "}"));
     }
-    
+
     private JsonNode register(String email, String country, String regionId, String role) throws Exception {
         return parse(registerRaw(email, country, regionId, role).andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString());
