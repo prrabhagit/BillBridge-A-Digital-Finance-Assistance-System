@@ -1,4 +1,4 @@
-package com.billbridge.exception;
+package com.BillBridge.exception;
 
 import org.springframework.http.HttpStatus;
 

@@ -1,4 +1,4 @@
-package com.billbridge.repository;
+package com.BillBridge.repository;
 
 import com.billbridge.entity.AuditLog;
 import java.util.UUID;

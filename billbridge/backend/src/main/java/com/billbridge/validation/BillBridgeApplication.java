@@ -1,4 +1,5 @@
-package com.billbridge;
+package com.BillBridge.validation;
+
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;

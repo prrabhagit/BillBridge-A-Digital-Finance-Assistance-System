@@ -1,4 +1,4 @@
-package com.billbridge.util;
+package com.BillBridge.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

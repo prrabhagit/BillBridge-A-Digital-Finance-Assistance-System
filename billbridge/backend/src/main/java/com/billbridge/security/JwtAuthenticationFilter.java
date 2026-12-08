@@ -1,4 +1,4 @@
-package com.billbridge.security;
+package com.BillBridge.security;
 
 import com.billbridge.entity.User;
 import com.billbridge.entity.UserStatus;
